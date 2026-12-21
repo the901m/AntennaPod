@@ -1,5 +1,6 @@
 package de.danoeh.antennapod.transcription;
 
+import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -99,8 +100,8 @@ public class PcmDecoder implements AutoCloseable {
                         ? format.getInteger(MediaFormat.KEY_SAMPLE_RATE) : sourceSampleRate;
                 int encoding = format.containsKey(MediaFormat.KEY_PCM_ENCODING)
                         ? format.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                        : MediaFormat.ENCODING_PCM_16BIT;
-                floatEncoding = encoding == MediaFormat.ENCODING_PCM_FLOAT;
+                        : AudioFormat.ENCODING_PCM_16BIT;
+                floatEncoding = encoding == AudioFormat.ENCODING_PCM_FLOAT;
             } else {
                 stall++;
                 if (inputEos && stall > MAX_STALL_ITERATIONS) {

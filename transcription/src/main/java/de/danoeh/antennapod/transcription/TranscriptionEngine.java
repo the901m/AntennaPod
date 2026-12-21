@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 
 import org.greenrobot.eventbus.EventBus;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -294,7 +295,7 @@ public final class TranscriptionEngine {
         if (packId == null) {
             String suggested = language != null
                     ? bestPackId(language) : bestPackId(getFeedLanguage(newRun.media));
-            post(newRun, TranscriptUpdateEvent.STATUS_NEEDS_MODEL, -1, null, null, suggested, language);
+            post(newRun, TranscriptUpdateEvent.STATUS_NEEDS_MODEL, -1, null, null, suggested, null);
             return false;
         }
 
@@ -441,11 +442,18 @@ public final class TranscriptionEngine {
      * Reads the finished pieces of the full-context pass and turns them into segments.
      */
     private void drainFilePieces(Run current) {
-        String json;
         int pieces = 0;
-        while ((json = TinyasrNative.fileNext(current.filePtr)) != null
-                && !current.cancelled && pieces++ < MAX_PIECES_PER_TICK) {
-            addWords(current, new JSONArray(json), current.startMs);
+        while (!current.cancelled && pieces++ < MAX_PIECES_PER_TICK) {
+            String json = TinyasrNative.fileNext(current.filePtr);
+            if (json == null) {
+                break;
+            }
+            try {
+                addWords(current, new JSONArray(json), current.startMs);
+            } catch (JSONException e) {
+                // Malformed piece from the engine: stop draining instead of crashing the run.
+                break;
+            }
         }
     }
 

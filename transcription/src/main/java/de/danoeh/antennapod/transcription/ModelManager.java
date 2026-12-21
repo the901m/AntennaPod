@@ -24,9 +24,9 @@ import de.danoeh.antennapod.model.feed.TranscriptSegment;
 import de.danoeh.antennapod.net.common.AntennapodHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import okio.BufferedSink;
 import okio.BufferedSource;
 import okio.Okio;
-import okio.Sink;
 
 /**
  * Downloads and stores tinyasr model files, keeps a loaded tinyasr model in RAM
@@ -197,7 +197,7 @@ public final class ModelManager {
             Response response = null;
             try {
                 if (destination.exists()) {
-                    notifyProgress(progressCallback, 100);
+                    progressCallback.onProgress(100);
                     notifyFinished(listener, null);
                     return;
                 }
@@ -225,25 +225,26 @@ public final class ModelManager {
                 File tempFile = new File(destination.getParentFile(), destination.getName() + ".part");
                 //noinspection ResultOfMethodCallIgnored
                 tempFile.getParentFile().mkdirs();
-                try (Sink sink = Okio.sink(tempFile); BufferedSource body = Okio.buffer(Okio.source(stream))) {
+                try (BufferedSink sink = Okio.buffer(Okio.sink(tempFile));
+                        BufferedSource body = Okio.buffer(Okio.source(stream))) {
                     byte[] buffer = new byte[1 << 16];
                     long written = 0;
                     int lastPercent = -1;
                     int read;
                     while ((read = body.read(buffer)) > 0) {
-                        sink.getBuffer().write(buffer, 0, read);
+                        sink.write(buffer, 0, read);
                         written += read;
                         if (total > 0) {
                             int percent = (int) Math.min(99, counted.get() * 100 / total);
                             if (percent > lastPercent) {
                                 lastPercent = percent;
-                                notifyProgress(progressCallback, percent);
+                                progressCallback.onProgress(percent);
                             }
                         }
                     }
                 }
                 if (total > 0) {
-                    notifyProgress(progressCallback, 100);
+                    progressCallback.onProgress(100);
                 }
                 if (!tempFile.renameTo(destination)) {
                     throw new IOException("Could not move downloaded model into place");

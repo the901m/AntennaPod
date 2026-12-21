@@ -16,6 +16,10 @@ def tinyasrSrcDir = project.findProperty('tinyasrSrc') ?: rootProject.file("../t
 android {
     namespace "de.danoeh.antennapod.transcription"
 
+    // Pin the NDK so builds are deterministic and use the version preinstalled
+    // on GitHub runners instead of downloading another one at configure time.
+    ndkVersion "27.3.13750724"
+
     defaultConfig {
         ndk {
             // tinyasr only ships SIMD kernels for arm64-v8a and x86_64
@@ -105,7 +109,8 @@ tasks.register('buildTinyasr') {
         tinyasrBuildAbis.each { abi ->
             def target = tinyasrAbiTargets[abi]
             if (target == null) {
-                throw new GradleException("Unsupported ABI '${abi}'. Supported: ${tinyasrAbiTargets.keySet()}")
+                throw new GradleException("Unsupported ABI '" + abi
+                        + "'. Supported: " + tinyasrAbiTargets.keySet())
             }
             def outDir = file("src/main/cpp/libs/${abi}")
             def libFile = new File(outDir, "libtinyasr.a")
@@ -115,9 +120,9 @@ tasks.register('buildTinyasr') {
                     println "tinyasr: cargo not available, using prebuilt ${libFile}"
                     return
                 }
-                throw new GradleException("tinyasr: neither cargo nor a prebuilt ${libFile} is available.\n"
+                throw new GradleException("tinyasr: neither cargo nor a prebuilt " + libFile + " is available.\n"
                         + "Install Rust (https://rustup.rs) and clone https://github.com/dkaraush/tinyasr,\n"
-                        + "or place a prebuilt libtinyasr.a at transcription/src/main/cpp/libs/${abi}/.")
+                        + "or place a prebuilt libtinyasr.a at transcription/src/main/cpp/libs/" + abi + "/.")
             }
 
             def isMac = System.getProperty("os.name").toLowerCase().contains("mac")
@@ -125,7 +130,7 @@ tasks.register('buildTinyasr') {
             def binDir = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
             def clang = new File(binDir, "clang")
             if (!clang.exists()) {
-                throw new GradleException("clang not found in NDK at ${binDir}")
+                throw new GradleException("clang not found in NDK at " + binDir)
             }
 
             // Wrapper script that forces the compilation target; works with every NDK version
@@ -139,33 +144,32 @@ tasks.register('buildTinyasr') {
             def llvmRanlib = new File(binDir, "llvm-ranlib").absolutePath
             def envUpper = target.toUpperCase().replace('-', '_')
 
-            def envMap = [
-                    "CARGO_TARGET_${envUpper}_LINKER": shim.absolutePath,
-                    "CARGO_TARGET_${envUpper}_AR"     : llvmAr,
-                    "CARGO_TARGET_${envUpper}_RANLIB" : llvmRanlib,
-                    "CC_${target}"                    : shim.absolutePath,
-                    "CXX_${target}"                    : shim.absolutePath,
-                    "AR_${target}"                    : llvmAr,
-                    "RANLIB_${target}"                : llvmRanlib,
-            ]
-
             println "tinyasr: cargo build --release --features c-api --target ${target} (NDK: ${ndkDir})"
-            // Run cargo via ProcessBuilder: Project.exec() was removed in Gradle 9
+            // Run cargo via ProcessBuilder: Project.exec() was removed in Gradle 9.
+            // All keys and values must be real Strings: Gradle 9's Groovy runtime does
+            // not coerce GString to String at typed Java call sites (ClassCastException).
             def builder = new ProcessBuilder(
                     ["cargo", "build", "--release", "--features", "c-api", "--target", target])
             builder.directory(file(tinyasrSrcDir))
             builder.redirectErrorStream(true)
-            envMap.each { key, value -> builder.environment().put(key, value) }
+            def env = builder.environment()
+            env.put("CARGO_TARGET_" + envUpper + "_LINKER", shim.absolutePath)
+            env.put("CARGO_TARGET_" + envUpper + "_AR", llvmAr)
+            env.put("CARGO_TARGET_" + envUpper + "_RANLIB", llvmRanlib)
+            env.put("CC_" + target, shim.absolutePath)
+            env.put("CXX_" + target, shim.absolutePath)
+            env.put("AR_" + target, llvmAr)
+            env.put("RANLIB_" + target, llvmRanlib)
             def proc = builder.start()
             proc.inputStream.eachLine { line -> println "tinyasr: ${line}" }
             def exitCode = proc.waitFor()
             if (exitCode != 0) {
                 throw new GradleException(
-                        "cargo build failed for target ${target} with exit code ${exitCode}.")
+                        "cargo build failed for target " + target + " with exit code " + exitCode + ".")
             }
             def builtLib = file("${tinyasrSrcDir}/target/${target}/release/libtinyasr.a")
             if (!builtLib.exists()) {
-                throw new GradleException("tinyasr build produced no ${builtLib}")
+                throw new GradleException("tinyasr build produced no " + builtLib)
             }
             outDir.mkdirs()
             java.nio.file.Files.copy(builtLib.toPath(), libFile.toPath(),
