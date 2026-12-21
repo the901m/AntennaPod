@@ -13,6 +13,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashMap;
 
 /**
  * Decodes any audio file the Android media framework supports into
@@ -53,7 +54,7 @@ public class PcmDecoder implements AutoCloseable {
             if (context == null) {
                 throw new IOException("No context available for streaming source");
             }
-            extractor.setDataSource(context, Uri.parse(pathOrUrl));
+            extractor.setDataSource(context, Uri.parse(pathOrUrl), new HashMap<>());
         } else {
             extractor.setDataSource(pathOrUrl);
         }
