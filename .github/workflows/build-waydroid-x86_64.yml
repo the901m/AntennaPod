@@ -33,10 +33,30 @@ jobs:
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Checkout tinyasr
-        run: git clone --depth 1 https://github.com/dkaraush/tinyasr.git ../tinyasr
+        run: |
+          rm -rf ../tinyasr
+          git clone --depth 1 https://github.com/dkaraush/tinyasr.git ../tinyasr
 
-      - name: Install Android NDK
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk" > /dev/null
+      - name: Ensure Android SDK licenses & NDK
+        shell: bash
+        run: |
+          set +o pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          # Accept SDK licenses (silence harmless `yes` broken pipe stderr)
+          yes 2>/dev/null | "$SDKMANAGER" --licenses > /dev/null
+
+          # Use pre-installed NDK if present; otherwise install latest NDK via sdkmanager
+          if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME" ]; then
+            echo "Using pre-installed NDK at: $ANDROID_NDK_HOME"
+          else
+            NDK_PKG=$("$SDKMANAGER" --list | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1)
+            echo "Installing $NDK_PKG..."
+            yes 2>/dev/null | "$SDKMANAGER" --install "$NDK_PKG" > /dev/null
+            NDK_DIR="$ANDROID_HOME/ndk/${NDK_PKG#ndk;}"
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          fi
 
       - name: Build debug APK
         run: >
