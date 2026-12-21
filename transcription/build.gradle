@@ -1,0 +1,173 @@
+plugins {
+    alias(libs.plugins.android.library)
+}
+apply from: "../common.gradle"
+apply from: "../playFlavor.gradle"
+
+// ABIs the tinyasr engine is built for. Override with -PtinyasrAbis=x86_64
+def tinyasrAbiTargets = ['arm64-v8a': 'aarch64-linux-android', 'x86_64': 'x86_64-linux-android']
+def tinyasrBuildAbis = (project.findProperty('tinyasrAbis') ?: 'arm64-v8a,x86_64')
+        .toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+
+// Location of a checkout of https://github.com/dkaraush/tinyasr (contains Cargo.toml).
+// Defaults to a sibling directory of the AntennaPod checkout. Override with -PtinyasrSrc=/path/to/tinyasr
+def tinyasrSrcDir = project.findProperty('tinyasrSrc') ?: rootProject.file("../tinyasr")
+
+android {
+    namespace "de.danoeh.antennapod.transcription"
+
+    defaultConfig {
+        ndk {
+            // tinyasr only ships SIMD kernels for arm64-v8a and x86_64
+            abiFilters += tinyasrBuildAbis
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+        }
+    }
+}
+
+dependencies {
+    implementation project(':model')
+    implementation project(':event')
+    implementation project(':net:common')
+
+    implementation libs.commons.io
+    implementation libs.commons.lang3
+    implementation libs.eventbus
+    implementation libs.okhttp
+}
+
+tasks.register('buildTinyasr') {
+    group = 'build'
+    description = "Builds the tinyasr Rust static library with cargo for ${tinyasrBuildAbis}."
+
+    doLast {
+        def cargoPath = ""
+        try {
+            def proc = ["which", "cargo"].execute()
+            proc.waitFor()
+            if (proc.exitValue() == 0) {
+                cargoPath = proc.text.trim()
+            }
+        } catch (Exception ignored) {
+            cargoPath = ""
+        }
+        def cargoAvailable = cargoPath != null && !cargoPath.isEmpty()
+
+        if (cargoAvailable && !file("${tinyasrSrcDir}/Cargo.toml").exists()) {
+            logger.warn("tinyasr sources not found at '${tinyasrSrcDir}'. "
+                    + "Clone https://github.com/dkaraush/tinyasr there or pass -PtinyasrSrc=...")
+            cargoAvailable = false
+        }
+
+        def ndkDir = null
+        if (cargoAvailable) {
+            def roots = []
+            ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"].each { envName ->
+                if (System.getenv(envName) != null) {
+                    roots << new File(System.getenv(envName))
+                }
+            }
+            def sdkHome = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+            if (sdkHome == null) {
+                try {
+                    sdkHome = android.sdkDirectory.absolutePath
+                } catch (Exception ignored) {
+                    sdkHome = null
+                }
+            }
+            if (sdkHome != null) {
+                roots << new File(sdkHome, "ndk")
+                roots << new File(sdkHome)
+            }
+            roots.each { root ->
+                if (ndkDir == null && new File(root, "toolchains").exists()) {
+                    ndkDir = root
+                }
+                def versions = new File(root, "ndk").listFiles()
+                if (ndkDir == null && versions != null) {
+                    versions.sort { a, b -> b.name <=> a.name }.each { version ->
+                        if (ndkDir == null && new File(version, "toolchains").exists()) {
+                            ndkDir = version
+                        }
+                    }
+                }
+            }
+            if (ndkDir == null) {
+                throw new GradleException("No Android NDK found. Install it with sdkmanager or set ANDROID_NDK_HOME.")
+            }
+        }
+
+        tinyasrBuildAbis.each { abi ->
+            def target = tinyasrAbiTargets[abi]
+            if (target == null) {
+                throw new GradleException("Unsupported ABI '${abi}'. Supported: ${tinyasrAbiTargets.keySet()}")
+            }
+            def outDir = file("src/main/cpp/libs/${abi}")
+            def libFile = new File(outDir, "libtinyasr.a")
+
+            if (!cargoAvailable) {
+                if (libFile.exists()) {
+                    println "tinyasr: cargo not available, using prebuilt ${libFile}"
+                    return
+                }
+                throw new GradleException("tinyasr: neither cargo nor a prebuilt ${libFile} is available.\n"
+                        + "Install Rust (https://rustup.rs) and clone https://github.com/dkaraush/tinyasr,\n"
+                        + "or place a prebuilt libtinyasr.a at transcription/src/main/cpp/libs/${abi}/.")
+            }
+
+            def hostTag = org.gradle.internal.os.OperatingSystem.current().isMacOsX() ? "darwin-x86_64" : "linux-x86_64"
+            def binDir = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
+            def clang = new File(binDir, "clang")
+            if (!clang.exists()) {
+                throw new GradleException("clang not found in NDK at ${binDir}")
+            }
+
+            // Wrapper script that forces the compilation target; works with every NDK version
+            def shimDir = file("${buildDir}/tinyasr-shims/${target}")
+            shimDir.mkdirs()
+            def api = 24
+            def shim = new File(shimDir, "clang-target-shim")
+            shim.text = "#!/bin/sh\nexec \"${clang.absolutePath}\" --target=${target}${api} \"$@\"\n"
+            shim.setExecutable(true)
+            def llvmAr = new File(binDir, "llvm-ar").absolutePath
+            def llvmRanlib = new File(binDir, "llvm-ranlib").absolutePath
+            def envUpper = target.toUpperCase().replace('-', '_')
+
+            def envMap = [
+                    "CARGO_TARGET_${envUpper}_LINKER": shim.absolutePath,
+                    "CARGO_TARGET_${envUpper}_AR"     : llvmAr,
+                    "CARGO_TARGET_${envUpper}_RANLIB" : llvmRanlib,
+                    "CC_${target}"                    : shim.absolutePath,
+                    "CXX_${target}"                    : shim.absolutePath,
+                    "AR_${target}"                    : llvmAr,
+                    "RANLIB_${target}"                : llvmRanlib,
+            ]
+
+            println "tinyasr: cargo build --release --features c-api --target ${target} (NDK: ${ndkDir})"
+            project.exec {
+                workingDir file(tinyasrSrcDir)
+                commandLine "cargo", "build", "--release", "--features", "c-api", "--target", target
+                environment envMap
+            }
+            def builtLib = file("${tinyasrSrcDir}/target/${target}/release/libtinyasr.a")
+            if (!builtLib.exists()) {
+                throw new GradleException("tinyasr build produced no ${builtLib}")
+            }
+            outDir.mkdirs()
+            copy {
+                from builtLib
+                into outDir
+            }
+            println "tinyasr: installed ${libFile}"
+        }
+    }
+}
+
+tasks.named('preBuild') {
+    dependsOn 'buildTinyasr'
+}
