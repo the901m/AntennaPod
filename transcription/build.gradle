@@ -120,7 +120,8 @@ tasks.register('buildTinyasr') {
                         + "or place a prebuilt libtinyasr.a at transcription/src/main/cpp/libs/${abi}/.")
             }
 
-            def hostTag = org.gradle.internal.os.OperatingSystem.current().isMacOsX() ? "darwin-x86_64" : "linux-x86_64"
+            def isMac = System.getProperty("os.name").toLowerCase().contains("mac")
+            def hostTag = isMac ? "darwin-x86_64" : "linux-x86_64"
             def binDir = new File(ndkDir, "toolchains/llvm/prebuilt/${hostTag}/bin")
             def clang = new File(binDir, "clang")
             if (!clang.exists()) {
@@ -149,20 +150,26 @@ tasks.register('buildTinyasr') {
             ]
 
             println "tinyasr: cargo build --release --features c-api --target ${target} (NDK: ${ndkDir})"
-            project.exec {
-                workingDir file(tinyasrSrcDir)
-                commandLine "cargo", "build", "--release", "--features", "c-api", "--target", target
-                environment envMap
+            // Run cargo via ProcessBuilder: Project.exec() was removed in Gradle 9
+            def builder = new ProcessBuilder(
+                    ["cargo", "build", "--release", "--features", "c-api", "--target", target])
+            builder.directory(file(tinyasrSrcDir))
+            builder.redirectErrorStream(true)
+            envMap.each { key, value -> builder.environment().put(key, value) }
+            def proc = builder.start()
+            proc.inputStream.eachLine { line -> println "tinyasr: ${line}" }
+            def exitCode = proc.waitFor()
+            if (exitCode != 0) {
+                throw new GradleException(
+                        "cargo build failed for target ${target} with exit code ${exitCode}.")
             }
             def builtLib = file("${tinyasrSrcDir}/target/${target}/release/libtinyasr.a")
             if (!builtLib.exists()) {
                 throw new GradleException("tinyasr build produced no ${builtLib}")
             }
             outDir.mkdirs()
-            copy {
-                from builtLib
-                into outDir
-            }
+            java.nio.file.Files.copy(builtLib.toPath(), libFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             println "tinyasr: installed ${libFile}"
         }
     }
