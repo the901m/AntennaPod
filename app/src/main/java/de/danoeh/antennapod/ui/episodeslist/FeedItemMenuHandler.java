@@ -29,6 +29,9 @@ import de.danoeh.antennapod.ui.share.ShareDialog;
 import de.danoeh.antennapod.model.feed.FeedItem;
 import de.danoeh.antennapod.model.feed.FeedMedia;
 import de.danoeh.antennapod.storage.preferences.UserPreferences;
+import de.danoeh.antennapod.transcription.TranscriptionEngine;
+import de.danoeh.antennapod.transcription.TranscriptionPreferences;
+import de.danoeh.antennapod.ui.screen.playback.TranscriptDialogFragment;
 import de.danoeh.antennapod.ui.view.LocalDeleteModal;
 import org.greenrobot.eventbus.EventBus;
 
@@ -68,6 +71,7 @@ public class FeedItemMenuHandler {
         boolean canAddFavorite = false;
         boolean canRemoveFavorite = false;
         boolean canShowTranscript = false;
+        boolean canAiTranscript = false;
         boolean canShowSocialInteract = false;
 
         for (FeedItem item : selectedItems) {
@@ -87,6 +91,9 @@ public class FeedItemMenuHandler {
             canAddFavorite |= !item.isTagged(FeedItem.TAG_FAVORITE);
             canRemoveFavorite |= item.isTagged(FeedItem.TAG_FAVORITE);
             canShowTranscript |= item.hasTranscript();
+            canAiTranscript |= hasMedia && (item.getMedia().isDownloaded()
+                    || item.getMedia().getStreamUrl() != null)
+                    && TranscriptionPreferences.isEnabled();
             canShowSocialInteract |= item.getSocialInteractUrl() != null;
         }
 
@@ -94,6 +101,7 @@ public class FeedItemMenuHandler {
             canVisitWebsite = false;
             canShare = false;
             canShowTranscript = false;
+            canAiTranscript = false;
             canShowSocialInteract = false;
             if (canAddFavorite) {
                 canRemoveFavorite = false;
@@ -124,6 +132,7 @@ public class FeedItemMenuHandler {
         setItemVisibility(menu, R.id.remove_item, canDelete);
         setItemVisibility(menu, R.id.download_item, canDownload);
         setItemVisibility(menu, R.id.transcript_item, canShowTranscript);
+        setItemVisibility(menu, R.id.ai_transcript_item, canAiTranscript);
 
         if (selectedItems.size() == 1 && selectedItems.get(0).getFeed().getState() == Feed.STATE_NOT_SUBSCRIBED) {
             setItemVisibility(menu, R.id.mark_read_item, false);
@@ -218,6 +227,20 @@ public class FeedItemMenuHandler {
                             IntentUtils.openInBrowser(context, selectedItem.getSocialInteractUrl()))
                     .setNegativeButton(R.string.cancel_label, null)
                     .show();
+        } else if (menuItemId == R.id.ai_transcript_item) {
+            FeedMedia selectedMedia = selectedItem.getMedia();
+            if (selectedMedia == null) {
+                return true;
+            }
+            if (PlaybackPreferences.getCurrentlyPlayingFeedMediaId() == selectedMedia.getId()) {
+                TranscriptDialogFragment dialog = TranscriptDialogFragment.newInstance(true);
+                dialog.show(fragment.requireActivity().getSupportFragmentManager(),
+                        TranscriptDialogFragment.TAG);
+            } else {
+                TranscriptionEngine.getInstance(context).startFull(selectedMedia);
+                EventBus.getDefault().post(
+                        new MessageEvent(context.getString(R.string.ai_transcript_started)));
+            }
         } else if (menuItemId == R.id.share_item) {
             ShareDialog shareDialog = ShareDialog.newInstance(selectedItem);
             shareDialog.show((fragment.getActivity().getSupportFragmentManager()), "ShareEpisodeDialog");

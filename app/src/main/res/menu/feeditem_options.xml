@@ -50,6 +50,11 @@
         android:title="@string/reset_playback_position_label">
     </item>
     <item
+        android:id="@+id/ai_transcript_item"
+        custom:showAsAction="collapseActionView"
+        android:title="@string/ai_transcript_label">
+    </item>
+    <item
         android:id="@+id/visit_website_item"
         android:icon="@drawable/ic_web"
         custom:showAsAction="ifRoom|collapseActionView"

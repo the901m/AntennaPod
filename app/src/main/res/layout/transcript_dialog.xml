@@ -31,6 +31,20 @@
         android:layout_weight="1"
         tools:listitem="@layout/transcript_item" />
 
+    <TextView
+        android:id="@+id/transcriptPartial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="4dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="?android:attr/textColorSecondary"
+        android:textStyle="italic"
+        android:visibility="gone"
+        tools:text="The currently spoken sentence appears here while the AI transcript is running"
+        tools:visibility="visible" />
+
     <CheckBox
         android:id="@+id/followAudioCheckbox"
         android:layout_width="match_parent"

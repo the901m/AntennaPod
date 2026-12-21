@@ -66,6 +66,14 @@
     </item>
 
     <item
+        android:id="@+id/ai_transcript_item"
+        android:icon="@drawable/transcript"
+        android:title="@string/ai_transcript_label"
+        android:visible="false"
+        custom:showAsAction="never">
+    </item>
+
+    <item
         android:id="@+id/open_social_interact_url"
         android:icon="@drawable/ic_chat"
         custom:showAsAction="never"

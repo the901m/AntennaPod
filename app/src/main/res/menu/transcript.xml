@@ -6,6 +6,20 @@
         android:icon="@drawable/ic_refresh"
         app:showAsAction="always" />
     <item
+        android:id="@+id/action_ai_transcript"
+        android:title="@string/ai_transcript_start"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_transcribe_rest"
+        android:title="@string/ai_transcript_transcribe_rest"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_stop_ai_transcript"
+        android:title="@string/ai_transcript_stop"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_copy"
         android:title="@string/copy_to_clipboard"
         android:icon="@drawable/ic_copy"

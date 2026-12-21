@@ -75,6 +75,7 @@ dependencies {
     implementation project(':storage:importexport')
     implementation project(':storage:preferences')
     implementation project(':system')
+    implementation project(':transcription')
     implementation project(':ui:app-start-intent')
     implementation project(':ui:common')
     implementation project(':ui:discovery')

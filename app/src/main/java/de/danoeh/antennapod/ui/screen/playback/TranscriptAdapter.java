@@ -100,7 +100,8 @@ public class TranscriptAdapter extends RecyclerView.Adapter<TranscriptViewholder
             }
         } else {
             Set<String> speakers = media.getTranscript().getSpeakers();
-            if (speakers.isEmpty() && (position % 5 == 0)) {
+            // Transcripts without speaker labels never initialize the set
+            if ((speakers == null || speakers.isEmpty()) && (position % 5 == 0)) {
                 holder.viewTimecode.setVisibility(View.VISIBLE);
                 holder.viewTimecode.setText(timecode);
             } else {

@@ -32,6 +32,11 @@ import de.danoeh.antennapod.model.feed.TranscriptSegment;
 import de.danoeh.antennapod.playback.service.PlaybackController;
 import de.danoeh.antennapod.storage.database.DBReader;
 import de.danoeh.antennapod.storage.preferences.PlaybackPreferences;
+import de.danoeh.antennapod.transcription.ModelCatalog;
+import de.danoeh.antennapod.transcription.ModelManager;
+import de.danoeh.antennapod.transcription.TranscriptUpdateEvent;
+import de.danoeh.antennapod.transcription.TranscriptionEngine;
+import de.danoeh.antennapod.transcription.TranscriptionPreferences;
 import de.danoeh.antennapod.ui.transcript.TranscriptUtils;
 import io.reactivex.rxjava3.core.Maybe;
 import io.reactivex.rxjava3.android.schedulers.AndroidSchedulers;
@@ -41,9 +46,14 @@ import org.greenrobot.eventbus.EventBus;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class TranscriptDialogFragment extends DialogFragment
         implements TranscriptAdapter.SegmentClickListener {
     public static final String TAG = "TranscriptFragment";
+    private static final String ARG_AI_MODE = "aiMode";
+
     private TranscriptDialogBinding viewBinding;
     private Disposable disposable;
     private FeedMedia media;
@@ -51,6 +61,20 @@ public class TranscriptDialogFragment extends DialogFragment
     private TranscriptAdapter adapter = null;
     private boolean doInitialScroll = true;
     private LinearLayoutManager layoutManager;
+    private boolean aiMode = false;
+    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+
+    /**
+     * Creates a transcript dialog that immediately starts on-device AI transcription
+     * if the episode has no embedded transcript.
+     */
+    public static TranscriptDialogFragment newInstance(boolean aiMode) {
+        TranscriptDialogFragment fragment = new TranscriptDialogFragment();
+        Bundle args = new Bundle();
+        args.putBoolean(ARG_AI_MODE, aiMode);
+        fragment.setArguments(args);
+        return fragment;
+    }
 
     @Override
     public void onResume() {
@@ -64,6 +88,9 @@ public class TranscriptDialogFragment extends DialogFragment
     @NonNull
     @Override
     public Dialog onCreateDialog(@Nullable Bundle savedInstanceState) {
+        if (getArguments() != null) {
+            aiMode = getArguments().getBoolean(ARG_AI_MODE, false);
+        }
         viewBinding = TranscriptDialogBinding.inflate(getLayoutInflater());
         layoutManager = new LinearLayoutManager(getContext());
         viewBinding.transcriptList.setLayoutManager(layoutManager);
@@ -101,7 +128,22 @@ public class TranscriptDialogFragment extends DialogFragment
         viewBinding.toolbar.getMenu().findItem(R.id.action_cancel_copy).setVisible(multiselectMode);
         viewBinding.toolbar.getMenu().findItem(R.id.action_select_all).setVisible(multiselectMode);
         viewBinding.toolbar.getMenu().findItem(R.id.action_refresh).setVisible(!multiselectMode);
+        viewBinding.toolbar.getMenu().findItem(R.id.action_ai_transcript).setVisible(!multiselectMode);
         viewBinding.followAudioCheckbox.setChecked(!multiselectMode);
+        updateAiMenuItems();
+    }
+
+    private void updateAiMenuItems() {
+        boolean active = media != null
+                && TranscriptionEngine.getInstance(requireContext()).isActiveFor(media.getId());
+        MenuItem rest = viewBinding.toolbar.getMenu().findItem(R.id.action_transcribe_rest);
+        MenuItem stop = viewBinding.toolbar.getMenu().findItem(R.id.action_stop_ai_transcript);
+        if (rest != null) {
+            rest.setVisible(active);
+        }
+        if (stop != null) {
+            stop.setVisible(active);
+        }
     }
 
     private void copySelectedText() {
@@ -161,6 +203,10 @@ public class TranscriptDialogFragment extends DialogFragment
 
     @Subscribe(threadMode = ThreadMode.MAIN)
     public void onEventMainThread(PlaybackPositionEvent event) {
+        if (aiMode && media != null && isAdded()) {
+            TranscriptionEngine.getInstance(requireContext())
+                    .onPlaybackPosition(media.getId(), event.getPosition());
+        }
         if (transcript == null) {
             return;
         }
@@ -168,18 +214,31 @@ public class TranscriptDialogFragment extends DialogFragment
         scrollToPosition(pos);
     }
 
+    @Subscribe(threadMode = ThreadMode.MAIN)
+    public void onEventMainThread(TranscriptUpdateEvent event) {
+        if (media == null || event.mediaId != media.getId() || !isAdded()) {
+            return;
+        }
+        updateTranscriptionState(event);
+    }
+
     private void loadMediaInfo(boolean forceRefresh) {
         if (disposable != null) {
             disposable.dispose();
         }
+        final android.content.Context context = getContext();
         disposable = Maybe.create(emitter -> {
             FeedMedia media = DBReader.getFeedMedia(PlaybackPreferences.getCurrentlyPlayingFeedMediaId());
             if (media != null) {
                 this.media = media;
 
                 transcript = TranscriptUtils.loadTranscript(this.media, forceRefresh);
+                if (transcript == null && context != null) {
+                    // Fall back to a previously generated on-device transcript
+                    transcript = ModelManager.loadTranscript(context, this.media.getId());
+                    this.media.setTranscript(transcript);
+                }
                 doInitialScroll = true;
-                this.media.setTranscript(transcript);
                 emitter.onSuccess(this.media);
             } else {
                 emitter.onComplete();
@@ -198,6 +257,18 @@ public class TranscriptDialogFragment extends DialogFragment
         this.media = media;
 
         if (!media.hasTranscript()) {
+            TranscriptionEngine engine = TranscriptionEngine.getInstance(requireContext());
+            if (engine.isActiveFor(media.getId())) {
+                aiMode = true;
+                viewBinding.progLoading.setVisibility(View.VISIBLE);
+                updateAiMenuItems();
+                return; // Updates arrive via TranscriptUpdateEvent
+            }
+            if (aiMode) {
+                viewBinding.progLoading.setVisibility(View.VISIBLE);
+                startAiTranscript();
+                return;
+            }
             dismiss();
             Toast.makeText(getContext(), R.string.no_transcript_label, Toast.LENGTH_LONG).show();
             return;
@@ -205,6 +276,187 @@ public class TranscriptDialogFragment extends DialogFragment
 
         viewBinding.progLoading.setVisibility(View.GONE);
         adapter.setMedia(media);
+    }
+
+    /**
+     * Starts (or reattaches to) live AI transcription from the current playback position.
+     */
+    private void startAiTranscript() {
+        if (!isAdded() || media == null) {
+            return;
+        }
+        if (!TranscriptionPreferences.isEnabled()) {
+            Toast.makeText(getContext(), R.string.ai_transcript_pref, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String streamUrl = media.getStreamUrl();
+        if (!media.isDownloaded() && (streamUrl == null || streamUrl.isEmpty())) {
+            Toast.makeText(getContext(), R.string.ai_transcript_episode_downloaded_first,
+                    Toast.LENGTH_LONG).show();
+            dismiss();
+            return;
+        }
+        aiMode = true;
+        viewBinding.progLoading.setVisibility(View.VISIBLE);
+        TranscriptionEngine engine = TranscriptionEngine.getInstance(requireContext());
+        if (engine.isActiveFor(media.getId())) {
+            updateAiMenuItems();
+            return;
+        }
+        PlaybackController.bindToMedia3Service(getActivity(), controller ->
+                engine.startLive(media, controller.getCurrentPosition()));
+    }
+
+    private void updateTranscriptionState(TranscriptUpdateEvent event) {
+        updateAiMenuItems();
+        switch (event.status) {
+            case TranscriptUpdateEvent.STATUS_DOWNLOADING:
+            case TranscriptUpdateEvent.STATUS_LOADING_MODEL:
+                viewBinding.progLoading.setVisibility(View.VISIBLE);
+                if (event.message != null) {
+                    viewBinding.toolbar.setSubtitle(event.message);
+                }
+                break;
+            case TranscriptUpdateEvent.STATUS_LIVE:
+                viewBinding.progLoading.setVisibility(View.GONE);
+                viewBinding.toolbar.setSubtitle(null);
+                showPartial(event.partialText);
+                applyTranscript(event.transcript);
+                break;
+            case TranscriptUpdateEvent.STATUS_FULL:
+                viewBinding.progLoading.setVisibility(View.GONE);
+                viewBinding.toolbar.setSubtitle(getString(R.string.ai_transcript_progress,
+                        Math.round(event.progress < 0 ? 0 : event.progress * 100)));
+                showPartial(null);
+                applyTranscript(event.transcript);
+                break;
+            case TranscriptUpdateEvent.STATUS_NEEDS_MODEL:
+                viewBinding.progLoading.setVisibility(View.GONE);
+                offerModelDownload(event);
+                break;
+            case TranscriptUpdateEvent.STATUS_DONE:
+                viewBinding.progLoading.setVisibility(View.GONE);
+                viewBinding.toolbar.setSubtitle(null);
+                showPartial(null);
+                applyTranscript(event.transcript);
+                updateAiMenuItems();
+                break;
+            default:
+                viewBinding.progLoading.setVisibility(View.GONE);
+                viewBinding.toolbar.setSubtitle(null);
+                showPartial(null);
+                updateAiMenuItems();
+                if (event.message != null && isAdded()) {
+                    Toast.makeText(getContext(),
+                            getString(R.string.ai_transcript_error, event.message),
+                            Toast.LENGTH_LONG).show();
+                }
+                if (transcript == null || transcript.getSegmentCount() == 0) {
+                    dismiss();
+                }
+                break;
+        }
+    }
+
+    private void showPartial(String text) {
+        if (text == null || text.isEmpty()) {
+            viewBinding.transcriptPartial.setVisibility(View.GONE);
+        } else {
+            viewBinding.transcriptPartial.setVisibility(View.VISIBLE);
+            viewBinding.transcriptPartial.setText(text);
+        }
+    }
+
+    private void applyTranscript(Transcript newTranscript) {
+        if (newTranscript == null || !isAdded()) {
+            return;
+        }
+        transcript = newTranscript;
+        media.setTranscript(newTranscript);
+        adapter.setMedia(media);
+    }
+
+    private void offerModelDownload(TranscriptUpdateEvent event) {
+        final ModelCatalog.LanguagePack pack = event.suggestedPackId != null
+                ? ModelCatalog.getPack(event.suggestedPackId) : null;
+        if (pack == null) {
+            Toast.makeText(getContext(), R.string.ai_transcript_needs_model_unknown,
+                    Toast.LENGTH_LONG).show();
+            if (transcript == null || transcript.getSegmentCount() == 0) {
+                dismiss();
+            }
+            return;
+        }
+        String message = event.languageCode != null
+                ? getString(R.string.ai_transcript_needs_model_message,
+                        ModelCatalog.languageDisplayName(event.languageCode))
+                : getString(R.string.ai_transcript_needs_model_message, pack.getDisplayName());
+        new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.ai_transcript_needs_model_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.ai_transcript_download_and_start, (dialog, which) ->
+                        downloadPackAndStart(pack))
+                .setNegativeButton(R.string.cancel_label, (dialog, which) -> {
+                    if (transcript == null || transcript.getSegmentCount() == 0) {
+                        dismiss();
+                    }
+                })
+                .show();
+    }
+
+    private void downloadPackAndStart(ModelCatalog.LanguagePack pack) {
+        if (!isAdded()) {
+            return;
+        }
+        viewBinding.progLoading.setVisibility(View.VISIBLE);
+        viewBinding.toolbar.setSubtitle(pack.getDisplayName());
+        final android.content.Context context = requireContext();
+        if (downloadExecutor.isShutdown()) {
+            return;
+        }
+        downloadExecutor.execute(() -> ModelManager.downloadPack(context, pack.id,
+                new ModelManager.DownloadListener() {
+                    @Override
+                    public void onProgress(int percent, String message) {
+                        runOnUiThread(() -> {
+                            if (isAdded()) {
+                                viewBinding.toolbar.setSubtitle(
+                                        message + " " + percent + "%");
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onFinished(@Nullable Exception error) {
+                        if (error == null) {
+                            // Download the small auxiliary models (VAD and language
+                            // identification) together with the pack, so that the
+                            // first transcription does not need to download anything.
+                            ModelManager.ensureAuxModels(context);
+                        }
+                        runOnUiThread(() -> {
+                            if (!isAdded()) {
+                                return;
+                            }
+                            viewBinding.toolbar.setSubtitle(null);
+                            if (error != null) {
+                                Toast.makeText(getContext(),
+                                        getString(R.string.ai_transcription_download_failed,
+                                                error.getMessage()), Toast.LENGTH_LONG).show();
+                                dismiss();
+                            } else {
+                                startAiTranscript();
+                            }
+                        });
+                    }
+                }));
+    }
+
+    private void runOnUiThread(Runnable runnable) {
+        View view = getView();
+        if (view != null) {
+            view.post(runnable);
+        }
     }
 
     public void scrollToPosition(int pos) {
@@ -248,11 +500,32 @@ public class TranscriptDialogFragment extends DialogFragment
         EventBus.getDefault().unregister(this);
     }
 
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        downloadExecutor.shutdownNow();
+    }
+
     private boolean onMenuItemClick(MenuItem item) {
         int id = item.getItemId();
         if (id == R.id.action_refresh) {
             viewBinding.progLoading.setVisibility(View.VISIBLE);
             loadMediaInfo(true);
+            return true;
+        } else if (id == R.id.action_ai_transcript) {
+            startAiTranscript();
+            return true;
+        } else if (id == R.id.action_transcribe_rest) {
+            if (media != null && isAdded()) {
+                viewBinding.progLoading.setVisibility(View.GONE);
+                viewBinding.toolbar.setSubtitle(getString(R.string.ai_transcript_progress, 0));
+                TranscriptionEngine.getInstance(requireContext()).transcribeRest(media.getId());
+            }
+            return true;
+        } else if (id == R.id.action_stop_ai_transcript) {
+            if (media != null && isAdded()) {
+                TranscriptionEngine.getInstance(requireContext()).stop(media.getId());
+            }
             return true;
         } else if (id == R.id.action_copy) {
             copySelectedText();
