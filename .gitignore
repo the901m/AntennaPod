@@ -33,3 +33,6 @@ gradle.properties
 .kotlin
 .claude
 .cursor
+
+# tinyasr Rust static libraries built by the buildTinyasr task
+transcription/src/main/cpp/libs/
