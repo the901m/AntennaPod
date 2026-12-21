@@ -8,7 +8,7 @@ on:
         required: false
         default: "x86_64"
   push:
-    branches: [develop, master, main]
+    branches: [develop, master, main, waydroid-patch]
 
 jobs:
   build:
