@@ -132,7 +132,7 @@ tasks.register('buildTinyasr') {
             shimDir.mkdirs()
             def api = 24
             def shim = new File(shimDir, "clang-target-shim")
-            shim.text = "#!/bin/sh\nexec \"${clang.absolutePath}\" --target=${target}${api} \"$@\"\n"
+            shim.text = "#!/bin/sh\nexec \"${clang.absolutePath}\" --target=${target}${api} \"\$@\"\n"
             shim.setExecutable(true)
             def llvmAr = new File(binDir, "llvm-ar").absolutePath
             def llvmRanlib = new File(binDir, "llvm-ranlib").absolutePath
