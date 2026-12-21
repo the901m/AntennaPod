@@ -56,6 +56,7 @@ public final class TranscriptionEngine {
         volatile boolean cancelled = false;
         boolean done = false;
         long startMs;                 // File position where decoding started
+        String source;                // Local file path or stream URL
         volatile long positionMs = 0; // Last reported playback position
         volatile long lastPositionUpdate = 0;
         long fedUntilMs;
@@ -243,11 +244,17 @@ public final class TranscriptionEngine {
     }
 
     private boolean preflight(Run newRun) {
-        String path = newRun.media.getLocalFileUrl();
-        if (path == null || !new File(path).exists()) {
-            post(newRun, TranscriptUpdateEvent.STATUS_ERROR, -1, null,
-                    "The episode is not downloaded", null, null);
-            return false;
+        String localPath = newRun.media.getLocalFileUrl();
+        if (localPath != null && new File(localPath).exists()) {
+            newRun.source = localPath;
+        } else {
+            String streamUrl = newRun.media.getStreamUrl();
+            if (streamUrl == null || streamUrl.isEmpty()) {
+                post(newRun, TranscriptUpdateEvent.STATUS_ERROR, -1, null,
+                        "The episode is not downloaded and has no stream URL", null, null);
+                return false;
+            }
+            newRun.source = streamUrl;
         }
 
         if (!ModelManager.isVadDownloaded(applicationContext)) {
@@ -270,7 +277,7 @@ public final class TranscriptionEngine {
                 ModelManager.downloadLid(applicationContext, null);
             }
             if (ModelManager.isLidDownloaded(applicationContext)) {
-                language = detectSpokenLanguage(path, newRun.startMs);
+                language = detectSpokenLanguage(newRun.source, newRun.startMs);
             }
         }
 
@@ -314,7 +321,7 @@ public final class TranscriptionEngine {
         newRun.langs = language;
 
         try {
-            newRun.decoder = new PcmDecoder(new File(path), newRun.startMs);
+            newRun.decoder = new PcmDecoder(applicationContext, newRun.source, newRun.startMs);
         } catch (IOException e) {
             post(newRun, TranscriptUpdateEvent.STATUS_ERROR, -1, null,
                     "Could not read the audio file: " + e.getMessage(), null, null);
@@ -333,10 +340,10 @@ public final class TranscriptionEngine {
     }
 
     @Nullable
-    private String detectSpokenLanguage(String path, long startMs) {
+    private String detectSpokenLanguage(String source, long startMs) {
         float[] audio = new float[(int) (DETECTION_MS / 1000 * PcmDecoder.TARGET_SAMPLE_RATE)];
         int length = 0;
-        try (PcmDecoder decoder = new PcmDecoder(new File(path), startMs)) {
+        try (PcmDecoder decoder = new PcmDecoder(applicationContext, source, startMs)) {
             while (length < audio.length) {
                 int n = decoder.readChunk(audio, length, audio.length - length);
                 if (n <= 0) {
@@ -517,7 +524,7 @@ public final class TranscriptionEngine {
             if (open != null) {
                 for (int i = 0; i < open.length(); i++) {
                     JSONObject word = open.getJSONObject(i);
-                    if (!text.isEmpty()) {
+                    if (text.length() > 0) {
                         text.append(' ');
                     }
                     text.append(word.optString("text"));
@@ -526,7 +533,7 @@ public final class TranscriptionEngine {
             if (tail != null) {
                 for (int i = 0; i < tail.length(); i++) {
                     JSONObject word = tail.getJSONObject(i);
-                    if (!text.isEmpty()) {
+                    if (text.length() > 0) {
                         text.append(' ');
                     }
                     text.append(word.optString("text"));
@@ -535,7 +542,7 @@ public final class TranscriptionEngine {
         } catch (Exception ignored) {
             // Partials are transient; ignore malformed data
         }
-        if (!text.isEmpty()) {
+        if (text.length() > 0) {
             text.append(" …");
         }
         return text.toString();

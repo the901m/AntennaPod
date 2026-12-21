@@ -1,7 +1,6 @@
 package de.danoeh.antennapod.transcription;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,8 +29,15 @@ public final class ModelCatalog {
         }
 
         public boolean covers(String language) {
-            return language != null && Arrays.stream(languages)
-                    .anyMatch(l -> l.equalsIgnoreCase(language));
+            if (language == null) {
+                return false;
+            }
+            for (String covered : languages) {
+                if (covered.equalsIgnoreCase(language)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         public String getDisplayName() {

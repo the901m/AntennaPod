@@ -1,9 +1,13 @@
 package de.danoeh.antennapod.transcription;
 
+import android.content.Context;
 import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.net.Uri;
+
+import androidx.annotation.Nullable;
 
 import java.io.File;
 import java.io.IOException;
@@ -36,7 +40,23 @@ public class PcmDecoder implements AutoCloseable {
      * Opens the given audio file and positions the decoder at startMs.
      */
     public PcmDecoder(File file, long startMs) throws IOException {
-        extractor.setDataSource(file.getAbsolutePath());
+        this(null, file.getAbsolutePath(), startMs);
+    }
+
+    /**
+     * Opens the given local file or http(s) stream URL and positions the decoder
+     * at startMs. Streaming sources require the server to support range requests
+     * for seeking to work; MediaExtractor throws an IOException otherwise.
+     */
+    public PcmDecoder(@Nullable Context context, String pathOrUrl, long startMs) throws IOException {
+        if (pathOrUrl.startsWith("http:") || pathOrUrl.startsWith("https:")) {
+            if (context == null) {
+                throw new IOException("No context available for streaming source");
+            }
+            extractor.setDataSource(context, Uri.parse(pathOrUrl));
+        } else {
+            extractor.setDataSource(pathOrUrl);
+        }
         int trackIndex = -1;
         for (int i = 0; i < extractor.getTrackCount(); i++) {
             MediaFormat format = extractor.getTrackFormat(i);
@@ -48,7 +68,8 @@ public class PcmDecoder implements AutoCloseable {
         }
         if (trackIndex < 0) {
             extractor.release();
-            throw new IOException("No audio track found in " + file.getName());
+            String name = pathOrUrl.substring(pathOrUrl.lastIndexOf('/') + 1);
+            throw new IOException("No audio track found in " + name);
         }
         extractor.selectTrack(trackIndex);
         extractor.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);

@@ -91,7 +91,8 @@ public class FeedItemMenuHandler {
             canAddFavorite |= !item.isTagged(FeedItem.TAG_FAVORITE);
             canRemoveFavorite |= item.isTagged(FeedItem.TAG_FAVORITE);
             canShowTranscript |= item.hasTranscript();
-            canAiTranscript |= hasMedia && item.getMedia().isDownloaded()
+            canAiTranscript |= hasMedia && (item.getMedia().isDownloaded()
+                    || item.getMedia().getStreamUrl() != null)
                     && TranscriptionPreferences.isEnabled();
             canShowSocialInteract |= item.getSocialInteractUrl() != null;
         }

@@ -7,13 +7,13 @@ import androidx.annotation.Nullable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -75,6 +75,38 @@ public final class ModelManager {
 
     public static File getLidFile(Context context) {
         return new File(getStorageDir(context), ModelCatalog.LID_FILE_NAME.replace(".gz", ""));
+    }
+
+    /**
+     * Reads the whole file into memory. Unlike java.nio.file.Files.readAllBytes
+     * (which needs API 26+), this works on every supported Android version.
+     */
+    private static byte[] readAllBytes(File file) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            long size = file.length();
+            if (size > 0 && size <= Integer.MAX_VALUE) {
+                byte[] data = new byte[(int) size];
+                int filled = 0;
+                while (filled < data.length) {
+                    int read = in.read(data, filled, data.length - filled);
+                    if (read < 0) {
+                        byte[] exact = new byte[filled];
+                        System.arraycopy(data, 0, exact, 0, filled);
+                        return exact;
+                    }
+                    filled += read;
+                }
+                return data;
+            }
+            // Unknown or oversized: fall back to buffered reading
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[65536];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
     }
 
     public static List<String> getDownloadedPackIds(Context context) {
@@ -272,8 +304,8 @@ public final class ModelManager {
                 return loadedModelsPtr;
             }
             releaseModelsLocked();
-            byte[] asr = Files.readAllBytes(getPackFile(context, packId).toPath());
-            byte[] vad = Files.readAllBytes(getVadFile(context).toPath());
+            byte[] asr = readAllBytes(getPackFile(context, packId));
+            byte[] vad = readAllBytes(getVadFile(context));
             long models = TinyasrNative.loadModels(asr, vad);
             TinyasrNative.setThreads(models,
                     Math.min(4, Runtime.getRuntime().availableProcessors()));
@@ -293,7 +325,7 @@ public final class ModelManager {
         synchronized (NATIVE_LOCK) {
             try {
                 if (loadedLidPtr == 0) {
-                    byte[] lid = Files.readAllBytes(getLidFile(context).toPath());
+                    byte[] lid = readAllBytes(getLidFile(context));
                     loadedLidPtr = TinyasrNative.lidLoad(lid);
                 }
                 if (loadedLidPtr == 0) {

@@ -289,7 +289,8 @@ public class TranscriptDialogFragment extends DialogFragment
             Toast.makeText(getContext(), R.string.ai_transcript_pref, Toast.LENGTH_LONG).show();
             return;
         }
-        if (!media.isDownloaded()) {
+        String streamUrl = media.getStreamUrl();
+        if (!media.isDownloaded() && (streamUrl == null || streamUrl.isEmpty())) {
             Toast.makeText(getContext(), R.string.ai_transcript_episode_downloaded_first,
                     Toast.LENGTH_LONG).show();
             dismiss();
