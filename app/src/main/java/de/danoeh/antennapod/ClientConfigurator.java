@@ -22,6 +22,7 @@ import de.danoeh.antennapod.net.download.service.feed.DownloadServiceInterfaceIm
 import de.danoeh.antennapod.net.common.NetworkUtils;
 import de.danoeh.antennapod.net.ssl.SslProviderInstaller;
 import de.danoeh.antennapod.storage.database.PodDBAdapter;
+import de.danoeh.antennapod.transcription.TranscriptionPreferences;
 
 import de.danoeh.antennapod.ui.notifications.NotificationUtils;
 import java.io.File;
@@ -54,6 +55,7 @@ public class ClientConfigurator {
         AntennapodHttpClient.setCacheDirectory(new File(context.getCacheDir(), "okhttp"));
         AntennapodHttpClient.setProxyConfig(UserPreferences.getProxyConfig());
         SleepTimerPreferences.init(context);
+        TranscriptionPreferences.init(context);
         NotificationUtils.createChannels(context);
         initialized = true;
     }
